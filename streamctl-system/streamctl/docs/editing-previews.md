@@ -70,13 +70,17 @@ the bottom of the video follows word timestamps, moving horizontally from the
 source clock as speech progresses through its center. An 800 ms average of the
 word-center path smooths abrupt speed changes without animation lag after a
 seek. Visible words are clickable and keep the current playback state. Seeking immediately
-positions the ribbon at the new word. CC toggles the ribbon, and reduced-motion
+positions the ribbon at the new word. While CC is on, the ribbon stays visible
+before speech, during pauses, and after the final word. It holds nearby text
+and dims its speech highlight during silence. CC toggles the ribbon, and reduced-motion
 users get word-centered updates without interpolation. In, Out and ad markers
 appear on both scrubbers. At an ad insertion, only the gold ad marker is drawn;
 the coincident split-cut In/Out lines are suppressed.
 
 The **Transcript** button beside CC covers the full video area with a scrollable
-paragraph transcript, without pausing playback. It highlights the current word;
+paragraph transcript, without pausing playback. Paragraphs break only at gaps
+of at least three seconds between recognized words, with no word-count or
+punctuation limits. It highlights the current word;
 click any word to seek while retaining playback or pause. Close it with Escape
 or the close button; closing preserves the chosen video position.
 

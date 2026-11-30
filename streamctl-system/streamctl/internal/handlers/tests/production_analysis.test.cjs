@@ -59,7 +59,7 @@ test('paragraph overlay seeks by word, supports Escape, and clears on a source c
  vm.createContext(context);vm.runInContext(script('production_media_preview.html'),context);
  const seeks=[];let pauses=0;
  const overlay=context.createProductionTranscriptOverlay(panel,toggle,{seek:at=>seeks.push(at),pause:()=>pauses++,timecode:String});
- overlay.setSegments([{startMs:0,endMs:1000,words:[{text:'Hello',startMs:0,endMs:300},{text:'world.',startMs:500,endMs:1000}]},{startMs:3000,endMs:3500,text:'Next paragraph.'}]);
+ overlay.setSegments([{startMs:0,endMs:1000,words:[{text:'Hello',startMs:0,endMs:300},{text:'world.',startMs:500,endMs:1000}]},{startMs:4500,endMs:5000,text:'Next paragraph.'}]);
  overlay.draw(600);toggle.onclick();assert.equal(panel.hidden,false);assert.equal(pauses,0);
  const paragraphs=content.children[0].children;assert.equal(paragraphs.length,2);
  const word=paragraphs[0].children[2];assert.equal(word.textContent,'world.');assert.equal(word.attrs['aria-current'],'true');word.onclick();assert.deepEqual(seeks,[500]);
@@ -90,4 +90,28 @@ test('click targets track the rendered subtitle words and seek to their timestam
  assert(Math.abs(parseFloat(target.style.left)+parseFloat(target.style.width)/2-word.x)<1e-8);
  target.onclick();assert.deepEqual(seeks,[500]);
  assert.equal(root.hidden,false);assert.match(target.attrs['aria-label'],/world.*500/);
+});
+
+test('enabled subtitle ribbon stays visible before speech, throughout pauses, and after speech',()=>{
+ const targets={textContent:''},root={hidden:true,querySelector:s=>s==='canvas'?{}:targets,getBoundingClientRect:()=>({width:0,height:48})},toggle={setAttribute(){}};
+ const context={};vm.createContext(context);vm.runInContext(script('production_media_preview.html'),context);
+ const ribbon=context.createProductionSubtitleRibbon(root,toggle);
+ ribbon.setSegments([{words:[{text:'First',startMs:2000,endMs:2400},{text:'Next',startMs:10000,endMs:10400}]}]);
+ for(const at of [0,2000,3000,6000,10000,13000]){ribbon.draw(at);assert.equal(root.hidden,false,`ribbon vanished at ${at}`)}
+ toggle.onclick();assert.equal(root.hidden,true);ribbon.draw(14000);assert.equal(root.hidden,true);
+ toggle.onclick();assert.equal(root.hidden,false);
+ const position=context.productionSubtitlePosition([{startMs:2000,endMs:2400}],6000,true);
+ assert.equal(position.index,0);assert.equal(position.speaking,false);
+});
+
+test('transcript paragraphs break only at pauses of at least three seconds',()=>{
+ const context={};vm.createContext(context);vm.runInContext(script('production_media_preview.html'),context);
+ const words=Array.from({length:130},(_,i)=>({text:'Sentence.',startMs:i*1000,endMs:i*1000+200}));
+ assert.equal(context.productionTranscriptParagraphs(words).length,1,'word count and punctuation must not insert breaks');
+ const end=words.at(-1).endMs;
+ words.push({text:'Short pause.',startMs:end+2999,endMs:end+3400});
+ assert.equal(context.productionTranscriptParagraphs(words).length,1);
+ words.push({text:'Long pause.',startMs:end+6400,endMs:end+6800});
+ const paragraphs=context.productionTranscriptParagraphs(words);
+ assert.equal(paragraphs.length,2);assert.equal(paragraphs[0].length,131);assert.equal(paragraphs[1][0].text,'Long pause.');
 });
