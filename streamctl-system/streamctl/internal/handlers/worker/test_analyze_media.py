@@ -5,12 +5,34 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec=importlib.util.spec_from_file_location('analysis',Path(__file__).with_name('analyze-media.py'))
 analysis=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(analysis)
 
 class AnalysisTests(unittest.TestCase):
+    def test_gpu_defaults_and_vocabulary_are_preserved_as_context(self):
+        with patch.dict('os.environ', {}, clear=True):
+            config=analysis.transcription_config()
+            self.assertEqual((config['engine'],config['model'],config['beamSize']),('faster-whisper','large-v3',5))
+            with tempfile.TemporaryDirectory() as tmp:
+                glossary=Path(tmp)/'terms.txt';glossary.write_text('Fedimint\nArk\nFedimint')
+                with patch.dict('os.environ', {'STREAMCTL_TRANSCRIPTION_VOCABULARY_FILE':str(glossary),'STREAMCTL_TRANSCRIPTION_LANGUAGE':'en'}):
+                    config=analysis.transcription_config()
+                    self.assertIn('Fedimint, Ark.',config['initialPrompt'])
+                    self.assertEqual(config['language'],'en')
+
+    def test_faster_whisper_is_portable_default_and_mlx_is_explicit(self):
+        with patch.dict('os.environ', {}, clear=True):
+            self.assertEqual(analysis.transcription_config()['engine'],'faster-whisper')
+            with patch.dict('os.environ', {'STREAMCTL_TRANSCRIPTION_ENGINE':'mlx'}):
+                self.assertEqual(analysis.transcription_config()['engine'],'mlx')
+            with patch.dict('os.environ', {'STREAMCTL_TRANSCRIPTION_BEAM_SIZE':'0'}):
+                with self.assertRaises(ValueError):analysis.transcription_config()
+            with patch.dict('os.environ', {'STREAMCTL_TRANSCRIPTION_VOCABULARY':'x'*900}):
+                with self.assertRaises(ValueError):analysis.transcription_config()
+
     @unittest.skipUnless(shutil.which('ffmpeg'), 'ffmpeg required')
     def test_real_audio_envelope_and_pause_share_source_clock(self):
         with tempfile.TemporaryDirectory() as tmp:

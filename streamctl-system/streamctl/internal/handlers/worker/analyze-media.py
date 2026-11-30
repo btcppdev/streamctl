@@ -75,34 +75,103 @@ def analyze(media, work, source, duration, transcribe=False, status=lambda _: No
     result['transcriptStatus'] = 'not-requested'
     if transcribe:
         status('Preparing transcription model')
-        python = os.environ.get('STREAMCTL_ANALYSIS_PYTHON','/root/conf-render/.venv/bin/python')
-        subprocess.run([python,'-c',"from conf_render.transcription import load_whisper_runtime; load_whisper_runtime('distil-large-v3', print)"],
+        python = os.environ.get('STREAMCTL_ANALYSIS_PYTHON') or ('/root/conf-render/.venv/bin/python' if Path('/root/conf-render/.venv/bin/python').exists() else sys.executable)
+        subprocess.run([python,str(Path(__file__).resolve()),'warm'],
                        check=True, timeout=300)
         status('Transcribing audio')
         output = work/'transcript.json'
         subprocess.run([python,str(Path(__file__).resolve()),'transcribe',str(media),str(output)],
                        env={**os.environ,'HF_HUB_OFFLINE':'1'},check=True,timeout=12*3600)
-        result['segments'] = json.loads(output.read_text())
+        transcript = json.loads(output.read_text())
+        result['segments'] = transcript['segments']
+        result['transcription'] = transcript['transcription']
         result['transcriptStatus'] = 'complete'
         result['suggestions'] = suggest(result['segments'],result['pauses'])
     return result
 
 
+def transcription_config():
+    """Portable worker/CLI settings; vocabulary biases decoding, never replaces words."""
+    engine = os.environ.get('STREAMCTL_TRANSCRIPTION_ENGINE', 'auto')
+    if engine == 'auto':
+        engine = 'faster-whisper'
+    if engine not in ('mlx', 'faster-whisper'):
+        raise ValueError('Transcription engine must be auto, mlx or faster-whisper')
+    model = os.environ.get('STREAMCTL_TRANSCRIPTION_MODEL') or ('mlx-community/whisper-large-v3-turbo' if engine == 'mlx' else 'large-v3')
+    beam = int(os.environ.get('STREAMCTL_TRANSCRIPTION_BEAM_SIZE', '5'))
+    batch = int(os.environ.get('STREAMCTL_TRANSCRIPTION_BATCH_SIZE', '8'))
+    if not 1 <= beam <= 10 or not 1 <= batch <= 32:
+        raise ValueError('Beam size must be 1–10 and batch size 1–32')
+    vocabulary = os.environ.get('STREAMCTL_TRANSCRIPTION_VOCABULARY', '')
+    vocabulary_file = os.environ.get('STREAMCTL_TRANSCRIPTION_VOCABULARY_FILE')
+    if vocabulary_file:
+        path = Path(vocabulary_file)
+        if path.stat().st_size > 65536:
+            raise ValueError('Vocabulary file must be at most 64 KiB')
+        vocabulary += '\n' + path.read_text()
+    terms = list(dict.fromkeys(t.strip() for t in re.split(r'[,\n]', vocabulary) if t.strip()))
+    prompt = os.environ.get('STREAMCTL_TRANSCRIPTION_PROMPT', 'Bitcoin++ conference. Bitcoin, Lightning Network, UTXO, Taproot, BIP, PSBT, Schnorr, secp256k1.')
+    if terms:
+        prompt += ' ' + ', '.join(terms) + '.'
+    if len(prompt) > 800:
+        raise ValueError('Transcription prompt and vocabulary must fit within 800 characters; use a focused glossary')
+    return dict(engine=engine, model=model, language=os.environ.get('STREAMCTL_TRANSCRIPTION_LANGUAGE') or None,
+                beamSize=beam, batchSize=batch, initialPrompt=prompt)
+
+
+def load_runtime(config):
+    if config['engine'] == 'mlx':
+        from mlx_whisper.load_models import load_model
+        return load_model(config['model'])
+    try:
+        from conf_render.transcription import load_whisper_runtime
+    except ModuleNotFoundError as exc:
+        if exc.name not in ('conf_render', 'conf_render.transcription'):
+            raise
+    else:
+        return load_whisper_runtime(config['model'], print).pipeline
+    # Standalone machines need only faster-whisper, without conf-render installed.
+    import ctranslate2
+    from faster_whisper import BatchedInferencePipeline, WhisperModel
+    cuda = ctranslate2.get_cuda_device_count() > 0
+    model = WhisperModel(config['model'], device='cuda' if cuda else 'cpu',
+                         compute_type='float16' if cuda else 'int8')
+    return BatchedInferencePipeline(model=model)
+
+
 def transcribe(media, output):
-    from conf_render.transcription import load_whisper_runtime
-    runtime = load_whisper_runtime('distil-large-v3',print)
-    segments, _ = runtime.pipeline.transcribe(media, word_timestamps=True, vad_filter=True,
-                    batch_size=16, beam_size=1, condition_on_previous_text=False)
-    result = []
-    for seg in segments:
-        result.append(dict(startMs=round(seg.start*1000),endMs=round(seg.end*1000),text=seg.text.strip(),
-                           noSpeechProbability=seg.no_speech_prob,
-                           words=[dict(startMs=round(w.start*1000),endMs=round(w.end*1000),text=w.word.strip()) for w in seg.words or []]))
-        print(f'Transcribed through {seg.end:.1f}s',flush=True)
-    Path(output).write_text(json.dumps(result))
+    config = transcription_config()
+    print(f"Transcribing with {config['engine']} / {config['model']}", flush=True)
+    if config['engine'] == 'mlx':
+        import mlx_whisper
+        # MLX does not implement beam search; retain its native decoding.
+        raw = mlx_whisper.transcribe(media, path_or_hf_repo=config['model'], word_timestamps=True,
+                    language=config['language'], initial_prompt=config['initialPrompt'],
+                    condition_on_previous_text=False, verbose=False)['segments']
+        segments = [dict(startMs=round(s['start']*1000), endMs=round(s['end']*1000), text=s['text'].strip(),
+                         noSpeechProbability=s.get('no_speech_prob', 0),
+                         words=[dict(startMs=round(w['start']*1000),endMs=round(w['end']*1000),text=w['word'].strip()) for w in s.get('words',[])]) for s in raw]
+        config['beamSize'] = None
+        config['batchSize'] = None
+    else:
+        runtime = load_runtime(config)
+        raw, info = runtime.transcribe(media, word_timestamps=True, vad_filter=True,
+                        batch_size=config['batchSize'], beam_size=config['beamSize'], language=config['language'],
+                        initial_prompt=config['initialPrompt'], condition_on_previous_text=False)
+        segments = []
+        for seg in raw:
+            segments.append(dict(startMs=round(seg.start*1000),endMs=round(seg.end*1000),text=seg.text.strip(),
+                               noSpeechProbability=seg.no_speech_prob,
+                               words=[dict(startMs=round(w.start*1000),endMs=round(w.end*1000),text=w.word.strip()) for w in seg.words or []]))
+            print(f'Transcribed through {seg.end:.1f}s',flush=True)
+        config['language'] = info.language
+    Path(output).write_text(json.dumps(dict(segments=segments, transcription=config)))
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 4 or sys.argv[1] != 'transcribe':
-        raise SystemExit('usage: analyze-media.py transcribe MEDIA OUTPUT')
-    transcribe(sys.argv[2],sys.argv[3])
+    if len(sys.argv) == 2 and sys.argv[1] == 'warm':
+        load_runtime(transcription_config())
+    elif len(sys.argv) == 4 and sys.argv[1] == 'transcribe':
+        transcribe(sys.argv[2],sys.argv[3])
+    else:
+        raise SystemExit('usage: analyze-media.py warm | transcribe MEDIA OUTPUT')

@@ -27,12 +27,12 @@ func TestAudioEditorRendersSavedSourceCues(t *testing.T) {
 		t.Fatalf("status %d: %s", response.Code, response.Body.String())
 	}
 	body := response.Body.String()
-	for _, want := range []string{"media-preview-subtitles", "Place ad break", `"isAd":true`, `"outMs":582450`, "media-preview-coarse-marks", "setTimelineMarkers"} {
+	for _, want := range []string{"media-preview-subtitles", "Place ad break", `"isAd":true`, `"outMs":582450`, "media-preview-coarse-marks", "setTimelineMarkers", "data-transcript-search", "Previous transcript match", "Next transcript match"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("editor omitted %q", want)
 		}
 	}
-	for _, removed := range []string{"data-transcript-search", "transcript-list", "data-audio-editor"} {
+	for _, removed := range []string{"transcript-list", "data-audio-editor"} {
 		if strings.Contains(body, removed) {
 			t.Fatalf("removed transcript interface remains: %s", removed)
 		}
@@ -81,5 +81,43 @@ func TestCutSaveAcceptsEmptyAdSlotsAndKeepsTheSplit(t *testing.T) {
 	}
 	if len(got["talk"]) != 3 || !got["talk"][1].IsAd || got["talk"][0].OutMS != got["talk"][2].InMS {
 		t.Fatalf("saved split changed: %+v", got)
+	}
+}
+
+func TestCompleteAnalysisIsCachedUnlessForceRequested(t *testing.T) {
+	database := productionHandlerTestDB(t)
+	source := "atx22/recordings/talk.mp4"
+	bin := t.TempDir()
+	script := `#!/bin/sh
+case "$*" in
+ *.analysis.v1.json*) printf '%s' '{"version":1,"source":"atx22/recordings/talk.mp4","durationMs":1000,"transcriptStatus":"complete","segments":[]}' ;;
+ *) printf '%s' '{"version":1,"source":{"path":"atx22/recordings/talk.mp4"},"proxy":{"path":"atx22/recordings/workspace/talk.proxy.mp4","durationMs":1000}}' ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "rclone"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	h := &Handler{DB: database, Remote: "test:bucket"}
+	for _, force := range []bool{false, true} {
+		values := url.Values{"conference": {"atx22"}, "path": {source}}
+		if force {
+			values.Set("force", "true")
+		}
+		request := httptest.NewRequest(http.MethodPost, "/production/media/analyze", strings.NewReader(values.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response := httptest.NewRecorder()
+		h.productionMediaAnalysis(response, request)
+		want := http.StatusOK
+		if force {
+			want = http.StatusAccepted
+		}
+		if response.Code != want {
+			t.Fatalf("force %v: %d %s", force, response.Code, response.Body.String())
+		}
+	}
+	job, err := database.ProductionProxyJobBySource(source)
+	if err != nil || !job.AnalysisOnly || job.Status != "queued" {
+		t.Fatalf("expected queued analysis-only refresh: %+v %v", job, err)
 	}
 }

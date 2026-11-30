@@ -92,6 +92,9 @@ def prepare(request, root):
     if not remote.endswith(":"):
         remote += "/"
     def publish_analysis(media, duration, transcribe):
+        for key, value in request.get("transcription", {}).items():
+            if key in {"STREAMCTL_TRANSCRIPTION_" + suffix for suffix in ("ENGINE", "MODEL", "LANGUAGE", "BEAM_SIZE", "BATCH_SIZE", "PROMPT", "VOCABULARY")}:
+                os.environ[key] = str(value)
         spec = importlib.util.spec_from_file_location("media_analysis", Path(__file__).with_name("analyze-media.py"))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)

@@ -90,7 +90,7 @@ func (h *Handler) productionMediaAnalysis(w http.ResponseWriter, r *http.Request
 				TranscriptStatus string `json:"transcriptStatus"`
 			}
 			_ = json.Unmarshal(data, &existing)
-			if existing.TranscriptStatus == "complete" || existing.TranscriptStatus == "no-audio" {
+			if r.FormValue("force") != "true" && (existing.TranscriptStatus == "complete" || existing.TranscriptStatus == "no-audio") {
 				_, _ = w.Write(data)
 				return
 			}

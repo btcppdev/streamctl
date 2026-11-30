@@ -54,7 +54,7 @@ test('ad markers replace coincident In/Out marks while outer marks remain',()=>{
 
 test('paragraph overlay seeks by word, supports Escape, and clears on a source change',()=>{
  function node(){return {children:[],attrs:{},textContent:'',append(...nodes){this.children.push(...nodes)},appendChild(n){this.children.push(n)},setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){delete this.attrs[k]},focus(){this.focused=true},scrollIntoView(){}}}
- const content=node(),close=node(),panel=node(),toggle=node();panel.querySelector=s=>s==='[data-close-transcript]'?close:content;
+ const content=node(),close=node(),panel=node(),toggle=node(),search=node(),count=node(),prev=node(),next=node();const controls={'.media-preview-transcript-body':content,'[data-close-transcript]':close,'[data-transcript-search]':search,'[data-transcript-count]':count,'[data-transcript-prev]':prev,'[data-transcript-next]':next};panel.querySelector=s=>controls[s];
  const context={document:{createElement:node,createDocumentFragment:node,createTextNode:text=>({textContent:text})}};
  vm.createContext(context);vm.runInContext(script('production_media_preview.html'),context);
  const seeks=[];let pauses=0;
@@ -63,6 +63,9 @@ test('paragraph overlay seeks by word, supports Escape, and clears on a source c
  overlay.draw(600);toggle.onclick();assert.equal(panel.hidden,false);assert.equal(pauses,0);
  const paragraphs=content.children[0].children;assert.equal(paragraphs.length,2);
  const word=paragraphs[0].children[2];assert.equal(word.textContent,'world.');assert.equal(word.attrs['aria-current'],'true');word.onclick();assert.deepEqual(seeks,[500]);
+ search.value='WORLD';search.oninput();assert.equal(count.textContent,'1 / 1');assert.equal(word.attrs['data-search-match'],'');assert.equal(word.attrs['data-search-current'],'');assert.deepEqual(seeks,[500]);
+ search.value='<script>';search.oninput();assert.equal(count.textContent,'No matches');assert.equal(next.disabled,true);assert.equal(word.attrs['data-search-match'],undefined);
+ search.value='';search.oninput();assert.equal(count.textContent,'');
  panel.onkeydown({key:'Escape',stopPropagation(){},preventDefault(){}});assert.equal(panel.hidden,true);assert.equal(toggle.focused,true);
  overlay.setSegments([]);assert.equal(toggle.hidden,true);assert.equal(panel.hidden,true);assert.equal(content.textContent,'');
 });
@@ -114,4 +117,13 @@ test('transcript paragraphs break only at pauses of at least three seconds',()=>
  words.push({text:'Long pause.',startMs:end+6400,endMs:end+6800});
  const paragraphs=context.productionTranscriptParagraphs(words);
  assert.equal(paragraphs.length,2);assert.equal(paragraphs[0].length,131);assert.equal(paragraphs[1][0].text,'Long pause.');
+});
+
+test('transcript search matches literal phrases across words, ignores case and wraps results',()=>{
+ const context={};vm.createContext(context);vm.runInContext(script('production_media_preview.html'),context);
+ const words=['Bitcoin','Core,','bitcoin','core,','<script>','a.b','axb'].map(text=>({text}));
+ const matches=(query)=>Array.from(context.productionTranscriptMatches(words,query),m=>Array.from(m));
+ assert.deepEqual(matches(' BITCOIN   core '),[[0,1],[2,3]]);
+ assert.deepEqual(matches('a.b'),[[5]]);assert.deepEqual(matches('<script>'),[[4]]);
+ assert.deepEqual(matches(''),[]);assert.deepEqual(matches('missing'),[]);
 });

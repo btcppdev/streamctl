@@ -56,14 +56,51 @@ recordings, at most one million bins), low-energy pauses, and a word-timed
 transcript. Silent videos publish an explicit `no-audio` status. The proxy
 metadata remains the ready marker and is uploaded last. Older previews are
 backfilled on the same durable worker queue when opened; analysis availability
-does not block playback or editing. There is no transcript/search panel.
+does not block playback or editing.
 
-Transcription runs in `/root/conf-render/.venv/bin/python` (override with
-`STREAMCTL_ANALYSIS_PYTHON` on an external worker), using the existing renderer's
-`distil-large-v3` runtime. Model preparation has a five-minute limit; the warmed
-model is then used offline. GPU transcription needs the same CUDA libraries as
-subtitle rendering and still needs a representative GPU smoke test. Waveform
-integration tests explicitly opt out of transcription with `transcribe: false`.
+Transcription defaults to **Faster Whisper**, using the same `conf_render.transcription`
+loader as conf-render on RunPod (CUDA float16) and CPU machines (int8). The
+analysis default is now `large-v3`, beam size 5, batch size 8, with word timestamps
+and VAD. Previously it was `distil-large-v3` with beam size 1. This trades more
+GPU memory and processing time for fuller decoding; accuracy still needs listening
+checks on representative talks. This changes analysis preprocessing only, not
+conf-render's final subtitle-rendering model.
+
+The worker uses `/root/conf-render/.venv/bin/python` when available, otherwise
+the invoking Python. Override it with `STREAMCTL_ANALYSIS_PYTHON`. Standalone
+machines can install `faster-whisper` without conf-render. macOS uses Faster
+Whisper CPU int8 by default; explicitly set `STREAMCTL_TRANSCRIPTION_ENGINE=mlx`
+and install `mlx-whisper` for Apple Silicon Metal acceleration. That option defaults
+to `mlx-community/whisper-large-v3-turbo`, with native MLX decoding (no beam search).
+
+Server environment settings carried into queued workers:
+
+| Setting | Default / purpose |
+| --- | --- |
+| `STREAMCTL_TRANSCRIPTION_ENGINE` | `auto` selects `faster-whisper`; explicit `mlx` is optional |
+| `STREAMCTL_TRANSCRIPTION_MODEL` | `large-v3` for Faster Whisper; supports `distil-large-v3` or `large-v3-turbo` overrides |
+| `STREAMCTL_TRANSCRIPTION_LANGUAGE` | Auto-detect; set `en` for known English recordings |
+| `STREAMCTL_TRANSCRIPTION_BEAM_SIZE` | `5`, range 1–10 (Faster Whisper) |
+| `STREAMCTL_TRANSCRIPTION_BATCH_SIZE` | `8`, range 1–32 (Faster Whisper); lower for smaller GPUs |
+| `STREAMCTL_TRANSCRIPTION_PROMPT` | Short Bitcoin++ context with common Bitcoin terms |
+| `STREAMCTL_TRANSCRIPTION_VOCABULARY` | Comma/newline-separated additional names and acronyms |
+
+For standalone CLI or externally managed worker use,
+`STREAMCTL_TRANSCRIPTION_VOCABULARY_FILE` reads a UTF-8 comma/newline glossary
+(max 64 KiB). The combined prompt must fit within 800 characters; oversized
+configuration fails explicitly. Vocabulary biases recognition without blindly
+replacing recognized text. A future Bitcoin++ website feed can populate the same
+vocabulary setting; automatic website synchronization is not implemented.
+The artifact records the engine, model, decoding settings, prompt, and detected
+language (Faster Whisper) alongside the transcript.
+
+Model warmup/download has a five-minute limit; inference then uses the cache
+offline. Complete cached transcripts remain unchanged until explicitly reanalyzed:
+POST `/production/media/analyze` with the usual conference/path/sourceType and
+CSRF fields, plus `force=true`. This queues analysis without reencoding the proxy.
+GPU transcription needs the same CUDA libraries as conf-render; a representative
+RunPod transcription smoke test remains required before rollout. Waveform
+integration tests opt out of transcription with `transcribe: false`.
 
 A subtle waveform sits behind the fine five-second ruler. A subtitle ribbon at
 the bottom of the video follows word timestamps, moving horizontally from the
@@ -83,6 +120,12 @@ of at least three seconds between recognized words, with no word-count or
 punctuation limits. It highlights the current word;
 click any word to seek while retaining playback or pause. Close it with Escape
 or the close button; closing preserves the chosen video position.
+The header search matches literal text without case sensitivity, including phrases
+across word boundaries. All matching words are gold; the selected occurrence is
+blue, with a current/total counter. Previous/next arrows wrap around the results;
+Enter advances and Shift+Enter goes back. Search scrolls the transcript without
+seeking or pausing the video. Clicking a word still seeks. Clearing the query
+removes highlights, and changing recordings resets search.
 
 Use **I** for In, **O** for Out, and **P** (or Place ad break) to insert an ad.
 This splits the talk's source window into two adjoining cuts with an ordinary,
