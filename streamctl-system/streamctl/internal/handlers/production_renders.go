@@ -435,14 +435,17 @@ func expandProductionTemplate(source []json.RawMessage, conference, talkID, soci
 				return nil, err
 			}
 			for _, cut := range cuts {
+				if cut.IsAd && cut.Source == "" {
+					return nil, fmt.Errorf("choose media for the empty ad segment in talk %s before rendering", talkID)
+				}
 				segment := map[string]any{"type": cut.SourceType, "src": cut.Source, "in": formatProductionTimecode(cut.InMS), "out": formatProductionTimecode(cut.OutMS)}
-				if dynamic.Overlay != nil {
+				if dynamic.Overlay != nil && !cut.IsAd {
 					segment["overlay"] = *dynamic.Overlay
 				}
-				if dynamic.Transcribe != nil {
+				if dynamic.Transcribe != nil && !cut.IsAd {
 					segment["transcribe"] = *dynamic.Transcribe
 				}
-				if title != "" {
+				if title != "" && !cut.IsAd {
 					segment["streamctl"] = productionSegmentMetadata{TalkTitle: title, TalkSchedule: schedule}
 				}
 				encoded, _ := json.Marshal(segment)

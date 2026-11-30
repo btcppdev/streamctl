@@ -159,8 +159,11 @@ CREATE TABLE IF NOT EXISTS production_cuts (
 	source_object_key TEXT NOT NULL,
 	source_type TEXT NOT NULL DEFAULT 'video' CHECK (source_type IN ('video', 'chunkedVideo')),
 	in_ms INTEGER NOT NULL CHECK (in_ms >= 0),
-	out_ms INTEGER NOT NULL CHECK (out_ms > in_ms),
+	out_ms INTEGER NOT NULL,
+	is_ad INTEGER NOT NULL DEFAULT 0 CHECK (is_ad IN (0, 1)),
 	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	ad_breaks_json TEXT NOT NULL DEFAULT '[]',
+	CHECK ((is_ad = 1 AND source_object_key = '' AND in_ms = 0 AND out_ms = 0) OR (source_object_key <> '' AND out_ms > in_ms)),
 	PRIMARY KEY (conference, talk_id, position)
 );
 
@@ -276,10 +279,15 @@ func (db *DB) migrateRenderQueueColumns() error {
 }
 
 func (db *DB) migrateProductionProxyColumns() error {
+	if err := db.migrateProductionAdSegments(); err != nil {
+		return err
+	}
+
 	columns := []struct {
 		name string
 		sql  string
 	}{
+		{"analysis_only", `ALTER TABLE production_proxy_jobs ADD COLUMN analysis_only INTEGER NOT NULL DEFAULT 0`},
 		{"worker_host", `ALTER TABLE production_proxy_jobs ADD COLUMN worker_host TEXT NOT NULL DEFAULT ''`},
 		{"worker_unit", `ALTER TABLE production_proxy_jobs ADD COLUMN worker_unit TEXT NOT NULL DEFAULT ''`},
 		{"progress_percent", `ALTER TABLE production_proxy_jobs ADD COLUMN progress_percent INTEGER NOT NULL DEFAULT 0`},

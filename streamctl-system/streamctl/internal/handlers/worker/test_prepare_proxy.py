@@ -90,7 +90,7 @@ class PreviewTests(unittest.TestCase):
                                 str(bucket / f"source{index}.mp4")], check=True)
             request = dict(remote=str(bucket), chunks=["source0.mp4", "source1.mp4"],
                            source="source0.mp4", sourceType="chunkedVideo", proxy="preview.proxy.mp4",
-                           sidecar="preview.proxy.v1.json", height=480, version=1)
+                           sidecar="preview.proxy.v1.json", analysis="preview.proxy.analysis.v1.json", transcribe=False, height=480, version=1)
             original_encode_args = proxy.encode_args
             original_check_output = subprocess.check_output
             use_gpu = os.environ.get("STREAMCTL_TEST_GPU") == "1"
@@ -121,6 +121,11 @@ class PreviewTests(unittest.TestCase):
             metadata = json.loads((bucket / request["sidecar"]).read_text())
             status = json.loads((job / "status.json").read_text())
             self.assertEqual(status["state"], "finished")
+            analysis = json.loads((bucket / request["analysis"]).read_text())
+            self.assertEqual(analysis["source"], "source0.mp4")
+            self.assertEqual(analysis["durationMs"], metadata["proxy"]["durationMs"])
+            self.assertEqual(bool(analysis["waveform"]["peaks"]), with_audio)
+            self.assertEqual(analysis["transcriptStatus"], "not-requested" if with_audio else "no-audio")
             self.assertAlmostEqual(metadata["source"]["durationMs"], 4000, delta=100)
             self.assertEqual(len(metadata["source"]["chunks"]), 2)
             self.assertEqual(metadata["proxy"]["height"], 480)
@@ -142,6 +147,16 @@ class PreviewTests(unittest.TestCase):
             self.assertAlmostEqual(times[0], 0, delta=0.1 if with_audio else 0.04)
             self.assertGreaterEqual(len(times), 4)
             self.assertTrue(all(b - a <= 1.05 for a, b in zip(times, times[1:])), times)
+            if not with_audio:
+                marker_before = (bucket / request["sidecar"]).read_bytes()
+                video_before = output.read_bytes()
+                with patch.object(proxy, "encode_args", side_effect=AssertionError("analysis must not encode")), \
+                     patch.dict(os.environ, {"RCLONE_CONFIG": os.devnull, "RCLONE_FILTER_FROM": os.devnull}):
+                    proxy.prepare({**request, "analysisOnly": True, "chunks": []}, job)
+                self.assertEqual((bucket / request["sidecar"]).read_bytes(), marker_before)
+                self.assertEqual(output.read_bytes(), video_before)
+                self.assertEqual(json.loads((job / "status.json").read_text())["state"], "finished")
+
 
 
 if __name__ == "__main__":

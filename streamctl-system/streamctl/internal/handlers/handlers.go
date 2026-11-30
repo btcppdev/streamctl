@@ -131,6 +131,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("/production/media/browse", h.auth(http.HandlerFunc(h.mediaBrowse)))
 	mux.Handle("/production/media/info", h.auth(http.HandlerFunc(h.mediaInfo)))
 	mux.Handle("/production/media/open", h.auth(http.HandlerFunc(h.mediaOpen)))
+	mux.Handle("/production/media/analysis", h.auth(http.HandlerFunc(h.productionMediaAnalysis)))
+	mux.Handle("/production/media/analyze", h.mutation(http.HandlerFunc(h.productionMediaAnalysis)))
 	mux.Handle("/production/media/prepare", h.mutation(http.HandlerFunc(h.productionProxyPrepare)))
 	mux.Handle("/production/cuts/save", h.mutation(http.HandlerFunc(h.productionCutsSave)))
 	mux.Handle("/production/templates", h.auth(http.HandlerFunc(h.productionTemplates)))
@@ -2887,7 +2889,7 @@ func (h *Handler) renderStatus(w http.ResponseWriter, r *http.Request, status in
 		}
 		return ""
 	}
-	tmpl, err := template.New("").Funcs(funcs).ParseFS(tmpls, "layout.html", "production_media_browser.html", "production_media_preview.html", "production_project_preview.html", "production_clip_editor.html", "production_recording_policy.html", "broadcast_picker.html", "worker_jobs.html", "worker_panel.html", "live_updates.html", "render_settings.html", "recording_controls.html", "production_render_create.html", name)
+	tmpl, err := template.New("").Funcs(funcs).ParseFS(tmpls, "layout.html", "production_media_browser.html", "production_media_preview.html", "production_analysis.html", "production_cut_segments.html", "production_project_preview.html", "production_clip_editor.html", "production_recording_policy.html", "broadcast_picker.html", "worker_jobs.html", "worker_panel.html", "live_updates.html", "render_settings.html", "recording_controls.html", "production_render_create.html", name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

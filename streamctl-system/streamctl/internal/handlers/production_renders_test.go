@@ -23,6 +23,35 @@ func TestProductionRenderEditorRejectsDynamicSegments(t *testing.T) {
 	}
 }
 
+func TestAdSegmentsRequireMediaAndRenderBetweenTalkCuts(t *testing.T) {
+	recipe := []json.RawMessage{json.RawMessage(`{"type":"streamctl.talkCuts","transcribe":true,"overlay":"atx22/recordings/overlay.png"}`)}
+	cuts := []db.ProductionCut{{Source: "atx22/recordings/talk.mp4", SourceType: "video", InMS: 100, OutMS: 500}, {IsAd: true}, {Source: "atx22/recordings/talk.mp4", SourceType: "video", InMS: 500, OutMS: 1000}}
+	if _, err := expandProductionTemplate(recipe, "atx22", "talk", "", cuts); err == nil || !strings.Contains(err.Error(), "empty ad segment") {
+		t.Fatalf("empty ad accepted: %v", err)
+	}
+	cuts[1] = db.ProductionCut{IsAd: true, Source: "atx22/recordings/ad.mp4", SourceType: "video", InMS: 0, OutMS: 30000}
+	segments, err := expandProductionTemplate(recipe, "atx22", "talk", "", cuts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(segments) != 3 {
+		t.Fatalf("segments=%s", segments)
+	}
+	var ad map[string]any
+	if err = json.Unmarshal(segments[1], &ad); err != nil {
+		t.Fatal(err)
+	}
+	if ad["src"] != "atx22/recordings/ad.mp4" || ad["out"] != "00:00:30.000" {
+		t.Fatalf("ad changed: %+v", ad)
+	}
+	if _, exists := ad["overlay"]; exists {
+		t.Fatalf("talk overlay applied to ad: %+v", ad)
+	}
+	if _, exists := ad["transcribe"]; exists {
+		t.Fatalf("talk subtitles applied to ad: %+v", ad)
+	}
+}
+
 func TestDecorateProductionRenderLifecycle(t *testing.T) {
 	manifest := `{"version":1,"settings":{},"jobs":[{"id":"talk","segments":[{"type":"video","src":"toronto/recordings/raw/talk.mp4"}]}]}`
 	view := productionRenderListItem{ProductionRender: db.ProductionRender{Name: "Talk", JSON: manifest}}

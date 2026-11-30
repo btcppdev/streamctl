@@ -25,6 +25,18 @@ test('one shared control bar is rendered by both engines',()=>{
  const project=fs.readFileSync(path.join(__dirname,'../templates/production_project_preview.html'),'utf8');
  assert.match(project,/template "productionPlayerControls"/);
 });
+
+test('P places an ad only when the editor supplies that action and focus permits it',()=>{
+ const h=harness();let ads=0;
+ for(const kind of ['body','player-button']){
+  const event={key:'P',target:target(kind),preventDefault(){this.defaultPrevented=true}};
+  assert.equal(sandbox.productionPlayerKeydown(event,h.player,h.mark,false,()=>ads++),true);
+ }
+ for(const kind of ['input','button','textarea','dialog[open]']){
+  assert.equal(sandbox.productionPlayerKeydown({key:'p',target:target(kind)},h.player,h.mark,false,()=>ads++),false);
+ }
+ assert.equal(ads,2);assert.equal(h.key('p').handled,false);
+});
 test('timestamp Enter commits and prevents page submission; Escape resets',()=>{
  const calls=[],input={select(){calls.push('select')},blur(){calls.push('blur')}};
  sandbox.bindProductionPlayerTimestamp(input,()=>calls.push('commit'),()=>calls.push('reset'));

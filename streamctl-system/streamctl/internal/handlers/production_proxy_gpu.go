@@ -18,6 +18,9 @@ import (
 //go:embed worker/prepare-proxy.py
 var proxyWorkerScript string
 
+//go:embed worker/analyze-media.py
+var analysisWorkerScript string
+
 func proxyWorkspace(job db.ProductionProxyJob) string {
 	return "/workspace/streamctl-proxy-jobs/" + job.WorkerUnit
 }
@@ -70,7 +73,11 @@ func (h *Handler) dispatchNextProxy(ctx context.Context, host string) bool {
 }
 
 func (h *Handler) startRemoteProxy(ctx context.Context, job db.ProductionProxyJob) error {
-	source, err := h.logicalMediaSource(ctx, job.Source)
+	source := mediaFile{Path: job.Source, SourceType: "video"}
+	var err error
+	if !job.AnalysisOnly {
+		source, err = h.logicalMediaSource(ctx, job.Source)
+	}
 	if err != nil {
 		return fmt.Errorf("locate source sequence: %w", err)
 	}
@@ -82,7 +89,8 @@ func (h *Handler) startRemoteProxy(ctx context.Context, job db.ProductionProxyJo
 		"source": job.Source, "sourceType": source.SourceType, "chunks": chunks,
 		"proxy": job.Proxy, "sidecar": productionProxySidecarObjectKey(job.Proxy),
 		"remote": strings.TrimRight(h.Remote, "/"), "height": productionProxyHeight,
-		"version": productionProxyArtifactVersion,
+		"version": productionProxyArtifactVersion, "analysisOnly": job.AnalysisOnly,
+		"analysis": productionAnalysisObjectKey(job.Proxy),
 	})
 	if err != nil {
 		return err
@@ -91,6 +99,8 @@ func (h *Handler) startRemoteProxy(ctx context.Context, job db.ProductionProxyJo
 	stage := "set -eu; umask 077; mkdir -p " + shellQuote(workspace) +
 		"; printf '%s' " + shellQuote(base64.StdEncoding.EncodeToString([]byte(proxyWorkerScript))) +
 		" | base64 -d > " + shellQuote(workspace+"/prepare-proxy.py") +
+		"; printf '%s' " + shellQuote(base64.StdEncoding.EncodeToString([]byte(analysisWorkerScript))) +
+		" | base64 -d > " + shellQuote(workspace+"/analyze-media.py") +
 		"; cat > " + shellQuote(workspace+"/request.json")
 	if out, err := remoteSSHInput(ctx, job.WorkerHost, stage, string(request)); err != nil {
 		return fmt.Errorf("stage preview: %w: %s", err, out)
@@ -159,6 +169,15 @@ func (h *Handler) reconcileProxyJobs(ctx context.Context) {
 			continue
 		}
 		if status.State == "finished" && status.DurationMS > 0 {
+			if job.AnalysisOnly {
+				if _, err := h.readProductionAnalysis(ctx, job.Proxy, job.Source); err != nil {
+					if errors.Is(err, errInvalidProductionAnalysis) {
+						status.State, status.Error = "failed", err.Error()
+					} else {
+						continue
+					}
+				}
+			}
 			metadata, err := h.readProductionProxyMetadata(ctx, job.Proxy)
 			if err != nil {
 				continue

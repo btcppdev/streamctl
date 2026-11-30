@@ -7,17 +7,18 @@ import (
 )
 
 type ProductionProxyJob struct {
-	ID         int64
-	Source     string
-	Proxy      string
-	Status     string
-	Attempts   int
-	DurationMS int64
-	Progress   int
-	Stage      string
-	WorkerHost string
-	WorkerUnit string
-	LastError  string
+	AnalysisOnly bool
+	ID           int64
+	Source       string
+	Proxy        string
+	Status       string
+	Attempts     int
+	DurationMS   int64
+	Progress     int
+	Stage        string
+	WorkerHost   string
+	WorkerUnit   string
+	LastError    string
 }
 
 type ProductionProxyQueue struct {
@@ -41,15 +42,23 @@ func (db *DB) ProductionProxyCounts(conference string) (ProductionProxyQueue, er
 }
 
 func (db *DB) EnqueueProductionProxyJob(source, proxy string) (ProductionProxyJob, bool, error) {
+	return db.enqueueProductionProxyJob(source, proxy, false)
+}
+
+func (db *DB) EnqueueProductionAnalysisJob(source, proxy string) (ProductionProxyJob, bool, error) {
+	return db.enqueueProductionProxyJob(source, proxy, true)
+}
+
+func (db *DB) enqueueProductionProxyJob(source, proxy string, analysisOnly bool) (ProductionProxyJob, bool, error) {
 	source, proxy = strings.TrimSpace(source), strings.TrimSpace(proxy)
 	if source == "" || proxy == "" {
 		return ProductionProxyJob{}, false, fmt.Errorf("production proxy source and output are required")
 	}
 	result, err := db.Exec(`
-		INSERT INTO production_proxy_jobs (source_object_key, proxy_object_key, progress_stage)
-		VALUES (?, ?, 'Waiting')
+		INSERT INTO production_proxy_jobs (source_object_key, proxy_object_key, progress_stage, analysis_only)
+		VALUES (?, ?, 'Waiting', ?)
 		ON CONFLICT(source_object_key) DO NOTHING
-	`, source, proxy)
+	`, source, proxy, analysisOnly)
 	if err != nil {
 		return ProductionProxyJob{}, false, fmt.Errorf("enqueue production proxy: %w", err)
 	}
@@ -57,11 +66,11 @@ func (db *DB) EnqueueProductionProxyJob(source, proxy string) (ProductionProxyJo
 	if inserted == 0 {
 		result, err = db.Exec(`
 			UPDATE production_proxy_jobs
-			SET proxy_object_key = ?, status = 'queued', duration_ms = 0, progress_percent = 0,
+			SET proxy_object_key = ?, analysis_only = ?, status = 'queued', duration_ms = 0, progress_percent = 0,
 			    progress_stage = 'Waiting', last_error = '', finished_at = NULL,
 			    updated_at = CURRENT_TIMESTAMP
 			WHERE source_object_key = ? AND status IN ('failed', 'finished')
-		`, proxy, source)
+		`, proxy, analysisOnly, source)
 		if err != nil {
 			return ProductionProxyJob{}, false, fmt.Errorf("requeue production proxy: %w", err)
 		}
@@ -74,7 +83,7 @@ func (db *DB) EnqueueProductionProxyJob(source, proxy string) (ProductionProxyJo
 func (db *DB) ProductionProxyJobBySource(source string) (ProductionProxyJob, error) {
 	return scanProductionProxyJob(db.QueryRow(`
 		SELECT id, source_object_key, proxy_object_key, status, attempt_count,
-		       duration_ms, progress_percent, progress_stage, last_error, worker_host, worker_unit
+		       duration_ms, progress_percent, progress_stage, last_error, worker_host, worker_unit, analysis_only
 		FROM production_proxy_jobs WHERE source_object_key = ?
 	`, strings.TrimSpace(source)))
 }
@@ -101,7 +110,7 @@ func (db *DB) ClaimProductionProxyGPUJob(host string) (ProductionProxyJob, error
 	defer tx.Rollback()
 	job, err := scanProductionProxyJob(tx.QueryRow(`
 		SELECT id, source_object_key, proxy_object_key, status, attempt_count,
-		       duration_ms, progress_percent, progress_stage, last_error, worker_host, worker_unit
+		       duration_ms, progress_percent, progress_stage, last_error, worker_host, worker_unit, analysis_only
 		FROM production_proxy_jobs WHERE status = 'queued' ORDER BY id LIMIT 1
 	`))
 	if err != nil {
@@ -208,7 +217,7 @@ func (db *DB) ProductionProxyQueue(limit int) (ProductionProxyQueue, error) {
 	}
 	rows, err := db.Query(`
 		SELECT id, source_object_key, proxy_object_key, status, attempt_count,
-		       duration_ms, progress_percent, progress_stage, last_error, worker_host, worker_unit
+		       duration_ms, progress_percent, progress_stage, last_error, worker_host, worker_unit, analysis_only
 		FROM production_proxy_jobs
 		WHERE status IN ('queued', 'running', 'failed')
 		ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 WHEN 'failed' THEN 2 ELSE 3 END, id DESC
@@ -235,7 +244,7 @@ type productionProxyScanner interface {
 func scanProductionProxyJob(scanner productionProxyScanner) (ProductionProxyJob, error) {
 	var job ProductionProxyJob
 	err := scanner.Scan(&job.ID, &job.Source, &job.Proxy, &job.Status, &job.Attempts,
-		&job.DurationMS, &job.Progress, &job.Stage, &job.LastError, &job.WorkerHost, &job.WorkerUnit)
+		&job.DurationMS, &job.Progress, &job.Stage, &job.LastError, &job.WorkerHost, &job.WorkerUnit, &job.AnalysisOnly)
 	return job, err
 }
 
@@ -264,7 +273,7 @@ func (db *DB) UpdateProductionProxyAttempt(job ProductionProxyJob, status, stage
 
 func (db *DB) RunningProductionProxyJobs() ([]ProductionProxyJob, error) {
 	rows, err := db.Query(`SELECT id, source_object_key, proxy_object_key, status, attempt_count,
-		duration_ms, progress_percent, progress_stage, last_error, worker_host, worker_unit
+		duration_ms, progress_percent, progress_stage, last_error, worker_host, worker_unit, analysis_only
 		FROM production_proxy_jobs WHERE status = 'running' ORDER BY id`)
 	if err != nil {
 		return nil, err
