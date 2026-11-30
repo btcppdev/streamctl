@@ -70,7 +70,13 @@ the bottom of the video follows word timestamps, moving horizontally from the
 source clock as speech progresses through its center. Seeking immediately
 positions the ribbon at the new word. CC toggles the ribbon, and reduced-motion
 users get word-centered updates without interpolation. In, Out and ad markers
-appear on both scrubbers.
+appear on both scrubbers. At an ad insertion, only the gold ad marker is drawn;
+the coincident split-cut In/Out lines are suppressed.
+
+The **Transcript** button beside CC opens a scrollable overlay over the video.
+It pauses playback, lays out the entire transcript in paragraphs, and highlights
+the current word. Click any word to seek to its source timestamp. Close it with
+Escape or the close button; closing preserves the chosen video position.
 
 Use **I** for In, **O** for Out, and **P** (or Place ad break) to insert an ad.
 This splits the talk's source window into two adjoining cuts with an ordinary,

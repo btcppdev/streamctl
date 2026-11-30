@@ -45,3 +45,24 @@ test('subtitle position follows the source clock smoothly and hides long silent 
  assert.equal(context.productionSubtitlePosition(words,3100).index,2);
  assert.equal(context.productionSubtitlePosition(words,4000),null);
 });
+
+test('ad markers replace coincident In/Out marks while outer marks remain',()=>{
+ const context={};vm.createContext(context);vm.runInContext(script('production_media_preview.html'),context);
+ const result=context.productionVisibleTimelineMarkers([{atMs:0,kind:'in'},{atMs:500,kind:'out'},{atMs:500,kind:'ad'},{atMs:500,kind:'in'},{atMs:1000,kind:'out'}]);
+ assert.deepEqual(Array.from(result,m=>`${m.kind}:${m.atMs}`),['in:0','ad:500','out:1000']);
+});
+
+test('paragraph overlay seeks by word, supports Escape, and clears on a source change',()=>{
+ function node(){return {children:[],attrs:{},textContent:'',append(...nodes){this.children.push(...nodes)},appendChild(n){this.children.push(n)},setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){delete this.attrs[k]},focus(){this.focused=true},scrollIntoView(){}}}
+ const content=node(),close=node(),panel=node(),toggle=node();panel.querySelector=s=>s==='[data-close-transcript]'?close:content;
+ const context={document:{createElement:node,createDocumentFragment:node,createTextNode:text=>({textContent:text})}};
+ vm.createContext(context);vm.runInContext(script('production_media_preview.html'),context);
+ const seeks=[];let pauses=0;
+ const overlay=context.createProductionTranscriptOverlay(panel,toggle,{seek:at=>seeks.push(at),pause:()=>pauses++,timecode:String});
+ overlay.setSegments([{startMs:0,endMs:1000,words:[{text:'Hello',startMs:0,endMs:300},{text:'world.',startMs:500,endMs:1000}]},{startMs:3000,endMs:3500,text:'Next paragraph.'}]);
+ overlay.draw(600);toggle.onclick();assert.equal(panel.hidden,false);assert.equal(pauses,1);
+ const paragraphs=content.children[0].children;assert.equal(paragraphs.length,2);
+ const word=paragraphs[0].children[2];assert.equal(word.textContent,'world.');assert.equal(word.attrs['aria-current'],'true');word.onclick();assert.deepEqual(seeks,[500]);
+ panel.onkeydown({key:'Escape',stopPropagation(){},preventDefault(){}});assert.equal(panel.hidden,true);assert.equal(toggle.focused,true);
+ overlay.setSegments([]);assert.equal(toggle.hidden,true);assert.equal(panel.hidden,true);assert.equal(content.textContent,'');
+});
