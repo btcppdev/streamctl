@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"strings"
 	"time"
 
@@ -85,12 +86,20 @@ func (h *Handler) startRemoteProxy(ctx context.Context, job db.ProductionProxyJo
 	if len(chunks) == 0 {
 		chunks = []string{source.Path}
 	}
+	// Carry server-side decoding settings into the isolated worker process.
+	transcription := map[string]string{}
+	for _, key := range []string{"ENGINE", "MODEL", "LANGUAGE", "BEAM_SIZE", "BATCH_SIZE", "PROMPT", "VOCABULARY"} {
+		name := "STREAMCTL_TRANSCRIPTION_" + key
+		if value, ok := os.LookupEnv(name); ok {
+			transcription[name] = value
+		}
+	}
 	request, err := json.Marshal(map[string]any{
 		"source": job.Source, "sourceType": source.SourceType, "chunks": chunks,
 		"proxy": job.Proxy, "sidecar": productionProxySidecarObjectKey(job.Proxy),
 		"remote": strings.TrimRight(h.Remote, "/"), "height": productionProxyHeight,
 		"version": productionProxyArtifactVersion, "analysisOnly": job.AnalysisOnly,
-		"analysis": productionAnalysisObjectKey(job.Proxy),
+		"analysis": productionAnalysisObjectKey(job.Proxy), "transcription": transcription,
 	})
 	if err != nil {
 		return err
