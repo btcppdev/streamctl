@@ -812,14 +812,30 @@ func (h *Handler) productionCutsSave(w http.ResponseWriter, r *http.Request) {
 	}
 	cuts := make([]db.ProductionCut, 0, len(sources))
 	for i := range sources {
+		isAd := false
+		if values := r.Form["is_ad"]; len(values) != 0 {
+			if len(values) != len(sources) || (values[i] != "true" && values[i] != "false") {
+				http.Error(w, "invalid ad segment", http.StatusBadRequest)
+				return
+			}
+			isAd = values[i] == "true"
+		}
 		source, sourceErr := validateRenderObjectKey(sources[i])
 		inMS, inErr := strconv.ParseInt(inValues[i], 10, 64)
 		outMS, outErr := strconv.ParseInt(outValues[i], 10, 64)
-		if sourceErr != nil || !strings.HasPrefix(source, conference+"/recordings/") || inErr != nil || outErr != nil {
+		emptyAd := isAd && sources[i] == ""
+		if (!emptyAd && (sourceErr != nil || !strings.HasPrefix(source, conference+"/recordings/"))) || inErr != nil || outErr != nil {
 			http.Error(w, fmt.Sprintf("cut %d contains an invalid number", i+1), http.StatusBadRequest)
 			return
 		}
-		cuts = append(cuts, db.ProductionCut{Source: source, SourceType: sourceTypes[i], InMS: inMS, OutMS: outMS})
+		var ads []int64
+		if values := r.Form["ad_breaks"]; len(values) != 0 {
+			if len(values) != len(sources) || json.Unmarshal([]byte(values[i]), &ads) != nil || len(ads) > 100 {
+				http.Error(w, "invalid ad breaks", http.StatusBadRequest)
+				return
+			}
+		}
+		cuts = append(cuts, db.ProductionCut{Source: source, SourceType: sourceTypes[i], InMS: inMS, OutMS: outMS, AdBreaks: ads, IsAd: isAd})
 	}
 	if err := h.DB.ReplaceProductionCuts(conference, talkID, cuts); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

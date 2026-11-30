@@ -48,7 +48,54 @@ finish first if its progress is worth preserving. Ensure the worker has enough
 scratch disk for all source chunks plus the preview, as with the previous CPU
 implementation. Transferring footage and decoding can still limit total speed.
 
+## Waveforms, transcripts and ad cues
+
+New previews publish `<proxy stem>.analysis.v1.json` during preparation. This
+source-clock artifact contains a bounded RMS envelope (20 ms bins for ordinary
+recordings, at most one million bins), low-energy pauses, and a word-timed
+transcript. Silent videos publish an explicit `no-audio` status. The proxy
+metadata remains the ready marker and is uploaded last. Older previews are
+backfilled on the same durable worker queue when opened; analysis availability
+does not block playback or editing. There is no transcript/search panel.
+
+Transcription runs in `/root/conf-render/.venv/bin/python` (override with
+`STREAMCTL_ANALYSIS_PYTHON` on an external worker), using the existing renderer's
+`distil-large-v3` runtime. Model preparation has a five-minute limit; the warmed
+model is then used offline. GPU transcription needs the same CUDA libraries as
+subtitle rendering and still needs a representative GPU smoke test. Waveform
+integration tests explicitly opt out of transcription with `transcribe: false`.
+
+A subtle waveform sits behind the fine five-second ruler. A subtitle ribbon at
+the bottom of the video follows word timestamps, moving horizontally from the
+source clock as speech progresses through its center. Seeking immediately
+positions the ribbon at the new word. CC toggles the ribbon, and reduced-motion
+users get word-centered updates without interpolation. In, Out and ad markers
+appear on both scrubbers.
+
+Use **I** for In, **O** for Out, and **P** (or Place ad break) to insert an ad.
+This splits the talk's source window into two adjoining cuts with an ordinary,
+source-free ad segment between them. The empty segment can be saved and given
+prepared video media later; selecting an ad source initially uses its full
+length, and its In/Out can then be adjusted. Render creation requires media
+for all ad segments and includes sourced ads in order, without applying the
+talk's overlay or transcription settings to the ad.
+
+Placing an ad within two minutes of an existing break in the same continuous
+source span moves that slot and preserves any chosen ad media. Removing the ad
+rejoins its adjacent talk cuts when their source/type and adjoining timestamps
+still match. Edited gaps or reordered, unrelated cuts are never silently
+restored or joined. Legacy cue-only cuts are loaded as split cuts and ad slots;
+the table migration preserves existing source windows. Source-free regular
+cuts and invalid media windows are still rejected.
+
 ## Validation
+
+Additional analysis checks:
+
+```
+python3 -B -m unittest discover -s internal/handlers/worker -p test_analyze_media.py -v
+node --test internal/handlers/tests/*.test.cjs
+```
 
 Run Go tests with `go test ./...`. With Python 3, ffmpeg and rclone on PATH:
 

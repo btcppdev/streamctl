@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import importlib.util
 
 
 def write_status(root, state="running", stage="Starting", progress=0, **extra):
@@ -90,6 +91,27 @@ def prepare(request, root):
     remote = request["remote"].strip().rstrip("/")
     if not remote.endswith(":"):
         remote += "/"
+    def publish_analysis(media, duration, transcribe):
+        spec = importlib.util.spec_from_file_location("media_analysis", Path(__file__).with_name("analyze-media.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        analysis = module.analyze(media, work, request["source"], duration, transcribe,
+                                  lambda stage: write_status(root, stage=stage))
+        artifact = work / "analysis.json"
+        payload = json.dumps(analysis)
+        if len(payload.encode()) > 32 * 1024 * 1024:
+            raise RuntimeError("Analysis exceeds 32 MB; use a shorter source recording")
+        artifact.write_text(payload)
+        run_progress(["rclone", "copyto", "--no-traverse", str(artifact), remote + request["analysis"]], root, "Uploading analysis")
+
+    if request.get("analysisOnly"):
+        output = work / "proxy.mp4"
+        run_progress(["rclone", "copyto", "--no-traverse", remote + request["proxy"], str(output)], root, "Downloading editing audio source")
+        duration = duration_ms(output)
+        publish_analysis(output, duration, True)
+        write_status(root, state="finished", stage="Analysis complete", progress=100, durationMs=duration)
+        return
+
     chunks = request["chunks"]
     if not chunks:
         raise ValueError("No source chunks")
@@ -147,6 +169,8 @@ def prepare(request, root):
     if removed.returncode:
         raise RuntimeError("Remove old preview metadata: " + removed.stderr[-3000:])
     transfer(output, remote + request["proxy"], "Uploading proxy")
+    if request.get("analysis"):
+        publish_analysis(output, duration, request.get("transcribe", True))
     transfer(sidecar, remote + request["sidecar"], "Uploading metadata")
     write_status(root, state="finished", stage="Complete", progress=100, durationMs=duration)
 

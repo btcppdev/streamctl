@@ -1,0 +1,31 @@
+{{define "productionCutSegments"}}
+<script>
+// Ad slots are ordinary ordered segments with an optional media source.
+// The adjoining source windows encode the insertion point without a second clock.
+const productionAdSegments={
+ windowMs:120000,
+ joins(left,right){return !!left&&!!right&&!left.isAd&&!right.isAd&&!!left.source&&left.source===right.source&&left.sourceType===right.sourceType&&left.outSet&&right.inSet&&left.outMs===right.inMs},
+ boundary(segments,index){const left=segments[index-1],right=segments[index+1];return segments[index]?.isAd&&this.joins(left,right)?{source:left.source,sourceType:left.sourceType,atMs:left.outMs}:null},
+ remove(segments,index){
+  if(!segments[index])return {changed:false,index};
+  const join=segments[index].isAd&&this.joins(segments[index-1],segments[index+1]);
+  if(join){const left=segments[index-1],right=segments[index+1];left.outMs=right.outMs;left.outSet=right.outSet;segments.splice(index,2);return {changed:true,joined:true,index:index-1}}
+  segments.splice(index,1);return {changed:true,joined:false,index:Math.max(0,Math.min(index,segments.length-1))};
+ },
+ place(segments,index,source,atMs){
+  atMs=Math.round(atMs);
+  if(!Number.isFinite(atMs))return {changed:false};
+  const nearby=[];
+  for(let i=1;i<segments.length-1;i++){const boundary=this.boundary(segments,i),left=segments[i-1],right=segments[i+1];if(boundary?.source===source&&Math.abs(boundary.atMs-atMs)<=this.windowMs&&left.inSet&&right.outSet&&atMs>left.inMs&&atMs<right.outMs)nearby.push({index:i,distance:Math.abs(boundary.atMs-atMs)})}
+  nearby.sort((a,b)=>a.distance-b.distance);
+  if(nearby.length){const i=nearby[0].index;segments[i-1].outMs=atMs;segments[i+1].inMs=atMs;return {changed:true,moved:true,index:i}}
+  const cut=segments[index];
+  if(!cut||cut.isAd||cut.source!==source||!cut.inSet||!cut.outSet||atMs<=cut.inMs||atMs>=cut.outMs)return {changed:false};
+  // Do not add a second ad near one whose neighboring cuts were edited apart.
+  for(let i=1;i<segments.length;i++){const left=segments[i-1];if(segments[i].isAd&&!left.isAd&&left.source===source&&left.outSet&&Math.abs(left.outMs-atMs)<=this.windowMs)return {changed:false,nearby:true}}
+  const right={...cut,inMs:atMs},slot={isAd:true,source:'',sourceType:'video',inMs:0,outMs:0,inSet:false,outSet:false};
+  cut.outMs=atMs;segments.splice(index+1,0,slot,right);return {changed:true,moved:false,index:index+1};
+ }
+};
+</script>
+{{end}}

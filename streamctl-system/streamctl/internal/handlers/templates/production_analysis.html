@@ -1,0 +1,23 @@
+{{define "productionAnalysisUI"}}
+<script>
+// Analysis lives in preparation; the editor only loads its source-clock artifacts.
+function createProductionAudioAnalysis({player,csrf}){
+ let source='',sourceType='video',token=0,timer=0;
+ async function read(expected,mayQueue=true){
+  try{
+   const query=new URLSearchParams({conference:source.split('/')[0],path:source,sourceType}),response=await fetch('/production/media/analysis?'+query);
+   if(!response.ok)return;
+   const result=await response.json();if(expected!==token)return;
+   player.setAnalysis(result.analysis||null);
+   if(['queued','running'].includes(result.status)){timer=setTimeout(()=>read(expected,false),6000);return}
+   if(mayQueue&&result.status!=='failed'&&!['complete','no-audio'].includes(result.analysis?.transcriptStatus)){
+    const response=await fetch('/production/media/analyze',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({csrf_token:csrf,conference:source.split('/')[0],path:source,sourceType})});
+    if(expected===token&&response.ok)timer=setTimeout(()=>read(expected,false),6000);
+   }
+  }catch(error){/* Analysis availability never interrupts editing or playback. */}
+ }
+ function load(next,type='video'){if(next===source&&type===sourceType)return;source=next||'';sourceType=type;token++;if(timer)clearTimeout(timer);timer=0;player.setAnalysis(null);if(source)read(token)}
+ return {load};
+}
+</script>
+{{end}}
