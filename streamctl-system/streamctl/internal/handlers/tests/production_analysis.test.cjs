@@ -60,9 +60,34 @@ test('paragraph overlay seeks by word, supports Escape, and clears on a source c
  const seeks=[];let pauses=0;
  const overlay=context.createProductionTranscriptOverlay(panel,toggle,{seek:at=>seeks.push(at),pause:()=>pauses++,timecode:String});
  overlay.setSegments([{startMs:0,endMs:1000,words:[{text:'Hello',startMs:0,endMs:300},{text:'world.',startMs:500,endMs:1000}]},{startMs:3000,endMs:3500,text:'Next paragraph.'}]);
- overlay.draw(600);toggle.onclick();assert.equal(panel.hidden,false);assert.equal(pauses,1);
+ overlay.draw(600);toggle.onclick();assert.equal(panel.hidden,false);assert.equal(pauses,0);
  const paragraphs=content.children[0].children;assert.equal(paragraphs.length,2);
  const word=paragraphs[0].children[2];assert.equal(word.textContent,'world.');assert.equal(word.attrs['aria-current'],'true');word.onclick();assert.deepEqual(seeks,[500]);
  panel.onkeydown({key:'Escape',stopPropagation(){},preventDefault(){}});assert.equal(panel.hidden,true);assert.equal(toggle.focused,true);
  overlay.setSegments([]);assert.equal(toggle.hidden,true);assert.equal(panel.hidden,true);assert.equal(content.textContent,'');
+});
+
+test('subtitle motion averages abrupt speed changes without delaying source-clock seeks',()=>{
+ const context={};vm.createContext(context);vm.runInContext(script('production_media_preview.html'),context);
+ const steady=Array.from({length:8},(_,i)=>({startMs:i*500,endMs:i*500+400})),centers=steady.map((_,i)=>i*50+25);
+ assert(Math.abs(context.productionSubtitleOffset(steady,centers,1100,2)-135)<1e-8);
+ const words=[{startMs:0,endMs:80},{startMs:100,endMs:900},{startMs:1000,endMs:1300}],x=[0,100,150];
+ const offset=t=>context.productionSubtitleOffset(words,x,t,context.productionSubtitlePosition(words,t).index);
+ const before=offset(100)-offset(99),after=offset(101)-offset(100);
+ assert(Math.abs(before-after)<.01,'word transition should not abruptly change scrolling speed');
+});
+
+test('click targets track the rendered subtitle words and seek to their timestamps',()=>{
+ const drawn=[],seeks=[],targets={children:[],appendChild(node){this.children.push(node)}};
+ const ctx={setTransform(){},clearRect(){},measureText:text=>({width:text.length*8}),fillText(text,x){drawn.push({text,x})}};
+ const canvas={getContext:()=>ctx},root={hidden:true,querySelector:s=>s==='canvas'?canvas:targets,getBoundingClientRect:()=>({width:600,height:48})};
+ const toggle={setAttribute(){}};
+ const context={window:{devicePixelRatio:1,matchMedia:()=>({matches:false})},document:{createElement:()=>({style:{},attrs:{},setAttribute(k,v){this.attrs[k]=v},remove(){},setPointerCapture(){}})}};
+ vm.createContext(context);vm.runInContext(script('production_media_preview.html'),context);
+ const ribbon=context.createProductionSubtitleRibbon(root,toggle,{seek:at=>seeks.push(at),timecode:String});
+ ribbon.setSegments([{words:[{text:'Hello',startMs:0,endMs:400},{text:'world',startMs:500,endMs:900}]}]);ribbon.draw(200);
+ const target=targets.children.find(n=>n.textContent==='world'),word=drawn.find(w=>w.text==='world');
+ assert(Math.abs(parseFloat(target.style.left)+parseFloat(target.style.width)/2-word.x)<1e-8);
+ target.onclick();assert.deepEqual(seeks,[500]);
+ assert.equal(root.hidden,false);assert.match(target.attrs['aria-label'],/world.*500/);
 });
