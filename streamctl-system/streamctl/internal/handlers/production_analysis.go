@@ -34,7 +34,12 @@ func (h *Handler) readProductionAnalysis(ctx context.Context, proxy, source stri
 		return nil, err
 	}
 	data, readErr := io.ReadAll(io.LimitReader(pipe, (32<<20)+1))
-	if readErr != nil || len(data) > 32<<20 {
+	if readErr != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return nil, readErr
+	}
+	if len(data) > 32<<20 {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		return nil, fmt.Errorf("%w: analysis exceeds supported size", errInvalidProductionAnalysis)
