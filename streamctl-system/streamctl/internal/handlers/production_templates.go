@@ -132,11 +132,18 @@ var productionTemplateTimecode = regexp.MustCompile(`^(\d{2,}):(\d{2}):(\d{2})(?
 func (h *Handler) productionTemplates(w http.ResponseWriter, r *http.Request) {
 	conference := selectedProductionConference(r)
 	rememberProductionConference(w, r, conference)
+	isMisc := isMiscProductionWorkspace(conference)
 	page := productionTemplatesPage{Deleted: queryInt(r, "deleted")}
 	page.Nav.Active = "templates"
 	page.Nav.Action = "/production/templates"
 	page.Nav.Conference = conference
-	page.Nav.Conferences, page.Error = h.productionConferences(r.Context())
+	page.Nav.IsMisc = isMisc
+	page.Nav.Conferences, page.Error = h.productionWorkspaces(r.Context())
+	if isMisc {
+		page.Error = ""
+		h.render(w, r, "production_templates.html", page)
+		return
+	}
 	if conference == "" {
 		h.render(w, r, "production_templates.html", page)
 		return
@@ -180,7 +187,11 @@ func (h *Handler) productionTemplateEdit(w http.ResponseWriter, r *http.Request)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	conferences, conferenceError := h.productionConferences(r.Context())
+	isMisc := isMiscProductionWorkspace(conference)
+	conferences, conferenceError := h.productionWorkspaces(r.Context())
+	if isMisc {
+		conferenceError = ""
+	}
 	page := productionTemplateEditPage{
 		ItemID: item.ID, Conference: item.Conference, Name: item.Name, Kind: "template",
 		BackURL:    "/production/templates?conference=" + url.QueryEscape(conference),
@@ -189,7 +200,7 @@ func (h *Handler) productionTemplateEdit(w http.ResponseWriter, r *http.Request)
 		CanDelete: true,
 		Saved:     r.URL.Query().Get("saved") == "1", SelectName: r.URL.Query().Get("created") == "1", Error: conferenceError,
 	}
-	page.Nav = productionNavView{Active: "templates", Action: "/production/templates", Conference: conference, Conferences: conferences}
+	page.Nav = productionNavView{Active: "templates", Action: "/production/templates", Conference: conference, IsMisc: isMisc, Conferences: conferences}
 	encoded, err := json.Marshal(json.RawMessage(item.JSON))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -202,6 +213,10 @@ func (h *Handler) productionTemplateEdit(w http.ResponseWriter, r *http.Request)
 func (h *Handler) productionTemplateCreate(w http.ResponseWriter, r *http.Request) {
 	conference := strings.TrimSpace(r.FormValue("conference"))
 	name := strings.TrimSpace(r.FormValue("name"))
+	if isMiscProductionWorkspace(conference) {
+		http.Error(w, "templates are disabled in the misc workspace", http.StatusBadRequest)
+		return
+	}
 	if !validProductionConference(conference) {
 		http.Error(w, "conference is required", http.StatusBadRequest)
 		return

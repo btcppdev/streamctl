@@ -16,6 +16,9 @@ func (h *Handler) validateRecordingTarget(r *http.Request, conference string, me
 	if metadata == nil || !metadata.RegisterRecording {
 		return nil
 	}
+	if isMiscProductionWorkspace(conference) {
+		return fmt.Errorf("Website recording registration is disabled in the Misc workspace.")
+	}
 	if metadata.RecordingTalkID == "" {
 		return fmt.Errorf("Choose the talk to register this recording for.")
 	}
@@ -78,6 +81,10 @@ func (h *Handler) productionRenderCreate(w http.ResponseWriter, r *http.Request)
 		}
 		drafts = append(drafts, draft{name, []json.RawMessage{}, metadata})
 	} else {
+		if isMiscProductionWorkspace(conference) {
+			fail(fmt.Errorf("Talk-based renders are disabled in the Misc workspace."))
+			return
+		}
 		id, err := strconv.ParseInt(r.FormValue("template_id"), 10, 64)
 		if err != nil || id < -1 {
 			fail(fmt.Errorf("Choose a talk template or None."))

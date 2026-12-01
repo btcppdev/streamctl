@@ -2,7 +2,7 @@
 {{define "content"}}
 {{template "productionNav" .Nav}}
 {{template "productionRecordingPolicyUI"}}
-<div class="production-page-head"><div><h2>Renders</h2><div class="muted">Create and edit renders before sending them to a worker.</div></div>{{if .Nav.Conference}}<div class="render-create-actions" role="group" aria-label="Create renders"><button class="btn btn-primary production-create-trigger" type="button" id="new-render-trigger">+ New render</button><button class="btn btn-primary production-create-trigger" type="button" id="batch-render-trigger">+ New batch</button></div>{{end}}</div>
+<div class="production-page-head"><div><h2>Renders</h2><div class="muted">Create and edit renders before sending them to a worker.</div></div>{{if .Nav.Conference}}<div class="render-create-actions" role="group" aria-label="Create renders"><button class="btn btn-primary production-create-trigger" type="button" id="new-render-trigger">+ New render</button><button class="btn btn-primary production-create-trigger" type="button" id="batch-render-trigger"{{if .Nav.IsMisc}} disabled title="Batch renders require a conference talk schedule"{{end}}>+ New batch</button></div>{{end}}</div>
 {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
 {{if .Generated}}<div class="production-notice">Created {{.Generated}} render{{if ne .Generated 1}}s{{end}}.</div>{{end}}
 {{if .Queued}}<div class="production-notice">Queued {{.Queued}} render{{if ne .Queued 1}}s{{end}}. Follow execution details on the Worker page.</div>{{end}}{{if .Deleted}}<div class="production-notice">Deleted {{.Deleted}} render{{if ne .Deleted 1}}s{{end}}.</div>{{end}}
