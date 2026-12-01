@@ -187,14 +187,16 @@ func (h *Handler) reconcileProxyJobs(ctx context.Context) {
 					}
 				}
 			}
-			metadata, err := h.readProductionProxyMetadata(ctx, job.Proxy)
-			if err != nil {
-				continue
-			} // Retry a transient Spaces read without re-encoding.
-			if metadata.Source.Path != job.Source || metadata.Proxy.DurationMS != status.DurationMS {
-				status.State, status.Error = "failed", "preview metadata does not match the submitted source"
-			} else if present, checked := h.productionProxyArtifactPresent(ctx, job.Proxy); !checked || !present {
-				continue
+			if status.State == "finished" {
+				metadata, err := h.readProductionProxyMetadata(ctx, job.Proxy)
+				if err != nil {
+					continue
+				} // Retry a transient Spaces read without re-encoding.
+				if metadata.Source.Path != job.Source || metadata.Proxy.DurationMS != status.DurationMS {
+					status.State, status.Error = "failed", "preview metadata does not match the submitted source"
+				} else if present, checked := h.productionProxyArtifactPresent(ctx, job.Proxy); !checked || !present {
+					continue
+				}
 			}
 		} else if status.State != "failed" {
 			if isTerminalGPUJob(remoteJob) {

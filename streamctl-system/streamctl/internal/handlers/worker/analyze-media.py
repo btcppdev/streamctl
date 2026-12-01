@@ -92,14 +92,14 @@ def analyze(media, work, source, duration, transcribe=False, status=lambda _: No
 
 def transcription_config():
     """Portable worker/CLI settings; vocabulary biases decoding, never replaces words."""
-    engine = os.environ.get('STREAMCTL_TRANSCRIPTION_ENGINE', 'auto')
+    engine = os.environ.get('STREAMCTL_TRANSCRIPTION_ENGINE') or 'auto'
     if engine == 'auto':
         engine = 'faster-whisper'
     if engine not in ('mlx', 'faster-whisper'):
         raise ValueError('Transcription engine must be auto, mlx or faster-whisper')
     model = os.environ.get('STREAMCTL_TRANSCRIPTION_MODEL') or ('mlx-community/whisper-large-v3-turbo' if engine == 'mlx' else 'large-v3')
-    beam = int(os.environ.get('STREAMCTL_TRANSCRIPTION_BEAM_SIZE', '5'))
-    batch = int(os.environ.get('STREAMCTL_TRANSCRIPTION_BATCH_SIZE', '8'))
+    beam = int(os.environ.get('STREAMCTL_TRANSCRIPTION_BEAM_SIZE') or '5')
+    batch = int(os.environ.get('STREAMCTL_TRANSCRIPTION_BATCH_SIZE') or '8')
     if not 1 <= beam <= 10 or not 1 <= batch <= 32:
         raise ValueError('Beam size must be 1–10 and batch size 1–32')
     vocabulary = os.environ.get('STREAMCTL_TRANSCRIPTION_VOCABULARY', '')
