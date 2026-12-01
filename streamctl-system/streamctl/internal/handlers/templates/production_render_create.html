@@ -5,7 +5,7 @@
 <div class="render-create-head"><h3 id="{{.Prefix}}-title">{{if .Batch}}Batch renders{{else}}New render{{end}}</h3><button class="btn" type="button" data-role="close">Close</button></div>
 {{if .Batch}}<input type="hidden" name="include_talks" value="true"><p class="muted">One render per selected talk, named after its title.</p>{{else}}
 <label class="field">Name<input type="text" name="name" placeholder="Untitled render"></label>
-<label class="render-create-check"><input type="checkbox" data-role="include-talks" name="include_talks" value="true">Include talks</label>
+<label class="render-create-check"{{if .IsMisc}} title="Talks are disabled in the Misc workspace"{{end}}><input type="checkbox" data-role="include-talks" name="include_talks" value="true"{{if .IsMisc}} disabled{{end}}>Include talks{{if .IsMisc}} <span class="muted">(disabled in Misc workspace)</span>{{end}}</label>
 {{end}}
 <div data-role="talk-options" {{if not .Batch}}hidden{{end}}>
 <label class="field">Talk template<select name="template_id" aria-label="Talk template"><option value="-1">None — saved cuts only</option><option value="0">Card + saved cuts</option>{{range .Templates}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
@@ -37,10 +37,11 @@ function createRenderCreationDialog(dialog,trigger,{batch=false}={}){
  const find=role=>dialog.querySelector('[data-role="'+role+'"]');
  const form=find('form'),status=find('status'),create=find('create'),close=find('close'),talkList=find('talks'),template=form.elements.template_id;
  const selectAll=find('select-all'),clear=find('clear'),includeTalks=find('include-talks'),talkOptions=find('talk-options');
- const hasTalks=()=>batch||includeTalks.checked;
- const creationSettings={},creationRegistration={registerRecording:batch};
+ const isMisc=form.elements.conference.value==='misc';
+ const hasTalks=()=>!isMisc&&(batch||includeTalks.checked);
+ const creationSettings={},creationRegistration={registerRecording:!isMisc&&batch};
  populateRenderSettings(find('settings'),creationSettings);
- const recordingControls=createRecordingControls(find('recording'),creationRegistration,{conference:form.elements.conference.value,batch});
+ const recordingControls=createRecordingControls(find('recording'),creationRegistration,{conference:form.elements.conference.value,batch,isMisc});
  let talks=[],groups=[],busy=false,created=false,epoch=0,loading=false;
 const talkChecks=()=>[...talkList.querySelectorAll('input[name="talk_ids"]')];
 function selectionCount(){
@@ -90,7 +91,7 @@ form.onsubmit=async event=>{
  status.textContent=batch?'Creating renders…':'Creating render…';
  try{const response=await fetch(form.action,{method:'POST',body:data}),result=await readResponse(response);if(!response.ok)throw Error(result.error);created=true;window.location.assign(result.url)}
  catch(error){status.textContent=error.message}
- finally{busy=false;for(const node of form.querySelectorAll('select,input,button'))node.disabled=false;for(const c of talkChecks())c.disabled=!talks.find(t=>t.talk_id===c.value)?.ready;for(const {control,checks} of groups)control.disabled=!checks.some(c=>!c.disabled&&!c.manualOnly);create.disabled=created||(hasTalks()&&!talkChecks().some(c=>c.checked))}
+ finally{busy=false;for(const node of form.querySelectorAll('select,input,button'))node.disabled=false;if(isMisc&&includeTalks)includeTalks.disabled=true;recordingControls.refresh(batch?'batch':'render','',!isMisc&&batch);for(const c of talkChecks())c.disabled=!talks.find(t=>t.talk_id===c.value)?.ready;for(const {control,checks} of groups)control.disabled=!checks.some(c=>!c.disabled&&!c.manualOnly);create.disabled=created||(hasTalks()&&!talkChecks().some(c=>c.checked))}
 };
 }
 </script>

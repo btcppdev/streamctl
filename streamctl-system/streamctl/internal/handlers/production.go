@@ -31,15 +31,18 @@ type productionNavView struct {
 	Active      string
 	Action      string
 	Conference  string
+	IsMisc      bool
 	Conferences []productionConferenceView
 }
 
 type productionHomePage struct {
 	Nav           productionNavView
 	Conference    string
+	IsMisc        bool
 	TalksTotal    int
 	TalksCut      int
 	ReadyToRender int
+	RendersTotal  int
 	Published     int
 	RecordingsURL string
 	ProxyCounts   db.ProductionProxyQueue
@@ -93,6 +96,28 @@ type productionCutPage struct {
 }
 
 const productionConferenceCookie = "streamctl_production_conference"
+const productionMiscWorkspace = "misc"
+
+func isMiscProductionWorkspace(conference string) bool {
+	return conference == productionMiscWorkspace
+}
+
+func (h *Handler) productionWorkspaces(ctx context.Context) ([]productionConferenceView, string) {
+	conferences, errMsg := h.productionConferences(ctx)
+	misc := productionConferenceView{
+		Conference: btcppclient.Conference{Tag: productionMiscWorkspace, Description: "Misc"},
+		Date:       "General workspace",
+	}
+	views := make([]productionConferenceView, 0, len(conferences)+1)
+	views = append(views, misc)
+	for _, conf := range conferences {
+		if isMiscProductionWorkspace(conf.Tag) {
+			continue
+		}
+		views = append(views, conf)
+	}
+	return views, errMsg
+}
 
 func selectedProductionConference(r *http.Request) string {
 	if conference := strings.TrimSpace(r.URL.Query().Get("conference")); conference != "" {
@@ -118,12 +143,17 @@ func rememberProductionConference(w http.ResponseWriter, r *http.Request, confer
 func (h *Handler) productionHome(w http.ResponseWriter, r *http.Request) {
 	conference := selectedProductionConference(r)
 	rememberProductionConference(w, r, conference)
-	conferences, conferenceError := h.productionConferences(r.Context())
+	isMisc := isMiscProductionWorkspace(conference)
+	conferences, conferenceError := h.productionWorkspaces(r.Context())
+	if isMisc {
+		conferenceError = ""
+	}
 	page := productionHomePage{
 		Nav: productionNavView{
-			Active: "overview", Action: "/production", Conference: conference, Conferences: conferences,
+			Active: "overview", Action: "/production", Conference: conference, IsMisc: isMisc, Conferences: conferences,
 		},
 		Conference:    conference,
+		IsMisc:        isMisc,
 		RecordingsURL: productionRecordingsURL(h.BTCPPBaseURL, conference),
 		Error:         conferenceError,
 	}
@@ -145,7 +175,16 @@ func (h *Handler) productionHome(w http.ResponseWriter, r *http.Request) {
 		}
 		page.Error += err.Error()
 	}
-	if conferenceError == "" {
+	if isMisc {
+		if h.DB != nil {
+			renders, rendersErr := h.DB.ListProductionRenders(conference)
+			if rendersErr != nil {
+				addError(rendersErr)
+			} else {
+				page.RendersTotal = len(renders)
+			}
+		}
+	} else if conferenceError == "" {
 		talks, talksErr := h.productionTalks(r.Context(), conference)
 		if talksErr != nil {
 			addError(talksErr)
@@ -188,7 +227,7 @@ func (h *Handler) productionHome(w http.ResponseWriter, r *http.Request) {
 
 func productionRecordingsURL(baseURL, conference string) string {
 	base, err := url.Parse(strings.TrimRight(strings.TrimSpace(baseURL), "/"))
-	if err != nil || base.Host == "" || (base.Scheme != "http" && base.Scheme != "https") || !validProductionConference(conference) {
+	if err != nil || base.Host == "" || (base.Scheme != "http" && base.Scheme != "https") || !validProductionConference(conference) || isMiscProductionWorkspace(conference) {
 		return ""
 	}
 	base.Path = strings.TrimRight(base.Path, "/") + "/" + url.PathEscape(conference) + "/admin/recordings"
@@ -200,14 +239,19 @@ func productionRecordingsURL(baseURL, conference string) string {
 func (h *Handler) productionTimestamp(w http.ResponseWriter, r *http.Request) {
 	conference := selectedProductionConference(r)
 	rememberProductionConference(w, r, conference)
+	isMisc := isMiscProductionWorkspace(conference)
 	page := productionTalksPage{Conference: conference}
 	var conferenceError string
-	page.Nav.Conferences, conferenceError = h.productionConferences(r.Context())
+	page.Nav.Conferences, conferenceError = h.productionWorkspaces(r.Context())
 	page.Nav.Active = "cuts"
 	page.Nav.Action = "/production/cuts"
 	page.Nav.Conference = conference
+	page.Nav.IsMisc = isMisc
+	if isMisc {
+		conferenceError = ""
+	}
 	page.Error = conferenceError
-	if conference == "" {
+	if conference == "" || isMisc {
 		h.render(w, r, "production_talks.html", page)
 		return
 	}
@@ -241,6 +285,10 @@ func (h *Handler) productionTimestamp(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) productionCut(w http.ResponseWriter, r *http.Request) {
 	conference := selectedProductionConference(r)
 	rememberProductionConference(w, r, conference)
+	if isMiscProductionWorkspace(conference) {
+		http.Error(w, "cuts are disabled in the misc workspace", http.StatusBadRequest)
+		return
+	}
 	talkID := strings.TrimSpace(r.URL.Query().Get("talk_id"))
 	if !validProductionConference(conference) || talkID == "" {
 		http.Error(w, "conference and talk_id are required", http.StatusBadRequest)
@@ -267,7 +315,7 @@ func (h *Handler) productionCut(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	conferences, _ := h.productionConferences(r.Context())
+	conferences, _ := h.productionWorkspaces(r.Context())
 	decorateProductionTalks(talks, productionConferenceStart(conferences, conference))
 	for i := range talks {
 		talks[i].Cuts = cuts[talks[i].TalkID]
@@ -330,6 +378,9 @@ func conferenceSortKey(conference btcppclient.Conference) string {
 }
 
 func (h *Handler) productionTalks(ctx context.Context, conference string) ([]productionTalkView, error) {
+	if isMiscProductionWorkspace(conference) {
+		return nil, nil
+	}
 	if h.BTCPP == nil {
 		return nil, fmt.Errorf("bitcoin++ production API is not configured; set -btcpp-api-token-file")
 	}
@@ -805,6 +856,10 @@ func (h *Handler) mediaOpen(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) productionCutsSave(w http.ResponseWriter, r *http.Request) {
 	conference := strings.TrimSpace(r.FormValue("conference"))
 	talkID := strings.TrimSpace(r.FormValue("talk_id"))
+	if isMiscProductionWorkspace(conference) {
+		http.Error(w, "cuts are disabled in the misc workspace", http.StatusBadRequest)
+		return
+	}
 	sources, sourceTypes, inValues, outValues := r.Form["source"], r.Form["source_type"], r.Form["in_ms"], r.Form["out_ms"]
 	if !validProductionConference(conference) || talkID == "" || len(sources) != len(sourceTypes) || len(sources) != len(inValues) || len(inValues) != len(outValues) {
 		http.Error(w, "invalid cut request", http.StatusBadRequest)

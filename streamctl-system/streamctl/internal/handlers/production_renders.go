@@ -36,6 +36,7 @@ type productionRenderListItem struct {
 type renderCreationDialog struct {
 	Prefix, Conference string
 	Batch              bool
+	IsMisc             bool
 	Templates          []db.ProductionTemplate
 }
 
@@ -66,12 +67,16 @@ type productionRenderJob struct {
 func (h *Handler) productionRenders(w http.ResponseWriter, r *http.Request) {
 	conference := selectedProductionConference(r)
 	rememberProductionConference(w, r, conference)
+	isMisc := isMiscProductionWorkspace(conference)
 	page := productionRendersPage{
 		Generated: queryInt(r, "generated"),
 		Queued:    queryInt(r, "queued"), Deleted: queryInt(r, "deleted"),
 	}
-	page.Nav = productionNavView{Active: "renders", Action: "/production/renders", Conference: conference}
-	page.Nav.Conferences, page.Error = h.productionConferences(r.Context())
+	page.Nav = productionNavView{Active: "renders", Action: "/production/renders", Conference: conference, IsMisc: isMisc}
+	page.Nav.Conferences, page.Error = h.productionWorkspaces(r.Context())
+	if isMisc {
+		page.Error = ""
+	}
 	if conference == "" {
 		h.render(w, r, "production_renders.html", page)
 		return
@@ -124,8 +129,8 @@ func (h *Handler) productionRenders(w http.ResponseWriter, r *http.Request) {
 	}
 
 	page.CreationDialogs = []renderCreationDialog{
-		{Prefix: "new-render", Conference: conference, Templates: page.TalkTemplates},
-		{Prefix: "batch-render", Conference: conference, Batch: true, Templates: page.TalkTemplates},
+		{Prefix: "new-render", Conference: conference, IsMisc: isMisc, Templates: page.TalkTemplates},
+		{Prefix: "batch-render", Conference: conference, Batch: true, IsMisc: isMisc, Templates: page.TalkTemplates},
 	}
 
 	h.render(w, r, "production_renders.html", page)
@@ -158,9 +163,13 @@ func (h *Handler) productionRenderEdit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	conferences, conferenceError := h.productionConferences(r.Context())
+	isMisc := isMiscProductionWorkspace(conference)
+	conferences, conferenceError := h.productionWorkspaces(r.Context())
+	if isMisc {
+		conferenceError = ""
+	}
 	page := productionTemplateEditPage{
-		Nav:    productionNavView{Active: "renders", Action: "/production/renders", Conference: conference, Conferences: conferences},
+		Nav:    productionNavView{Active: "renders", Action: "/production/renders", Conference: conference, IsMisc: isMisc, Conferences: conferences},
 		ItemID: item.ID, Conference: item.Conference, Name: item.Name, DefinitionJSON: template.JS(encoded), Kind: "render",
 		BackURL:    "/production/renders?conference=" + url.QueryEscape(conference),
 		SaveAction: "/production/renders/save", DuplicateAction: "/production/renders/duplicate", DeleteAction: "/production/renders/delete",
